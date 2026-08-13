@@ -32,7 +32,7 @@ import type { ExclusiveSkillId } from "../shared/exclusive-skill-catalog";
 import type { SkillType } from "../shared/skill-catalog";
 import { firstWallHit, moveCircleSafely, moveCircleUntilBlocked, sweepCircleCircle } from "../shared/collision";
 import { StaticSpatialIndex } from "../shared/spatial-index";
-import { circleHitsCircle, clamp, distanceSquared, normalize } from "../shared/math";
+import { circleHitsCircle, circleHitsRect, clamp, distanceSquared, normalize } from "../shared/math";
 import { selectMatchMvp } from "../shared/match-results";
 import {
   advanceSkillSystem,
@@ -676,8 +676,10 @@ function spawnEnergy(world: GameWorld): void {
     const pointIndex = world.nextEnergyPoint++ % world.mapEnergySpawnPoints.length;
     const point = world.mapEnergySpawnPoints[pointIndex];
     if (!point) continue;
-    const occupied = [...world.energy.values()].some((energy) => distanceSquared(energy, point) < 4);
-    if (!occupied) {
+    const occupied = [...world.energy.values()].some((energy) => distanceSquared(energy, point) < (ENERGY_RADIUS * 2) ** 2);
+    const blocked = world.mapWalls.query({ x: point.x - ENERGY_RADIUS, y: point.y - ENERGY_RADIUS, width: ENERGY_RADIUS * 2, height: ENERGY_RADIUS * 2 })
+      .some((wall) => circleHitsRect(point, ENERGY_RADIUS, wall));
+    if (!occupied && !blocked) {
       const id = `energy-${world.nextEnergyId++}`;
       world.energy.set(id, { id, x: point.x, y: point.y });
       return;

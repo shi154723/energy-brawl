@@ -1,4 +1,5 @@
 import { distanceSquared, normalize } from "../shared/math";
+import { DEFAULT_CAPTURE_POINT_CONFIG } from "../shared/capture-point";
 import type { PlayerInput, Vec2 } from "../shared/protocol";
 import type { GameWorld, WorldPlayer } from "./simulation";
 
@@ -23,18 +24,18 @@ export function chooseBotDecision(
   const player = world.players.get(playerId);
   if (!player?.alive || world.phase === "finished") return { input: idleInput(player), useSkill: false };
 
-  const enemy = nearestPlayer(player, [...world.players.values()].filter((candidate) => candidate.id !== player.id && candidate.alive));
+  const enemy = nearestPlayer(player, [...world.players.values()].filter((candidate) => candidate.id !== player.id && candidate.alive && !sameTeam(player, candidate)));
   const energy = nearestPoint(player, [...world.energy.values()]);
   const skillOrb = nearestPoint(player, [...world.skillSystem.orbs.values()]);
   const capturePoint = world.capturePoint;
-  const captureTarget = capturePoint ? { x: 1_440, y: 810 } : null;
+  const captureTarget = capturePoint ? DEFAULT_CAPTURE_POINT_CONFIG.center : null;
   const enemyDistance = enemy ? distanceSquared(player, enemy) : Number.POSITIVE_INFINITY;
   const energyDistance = energy ? distanceSquared(player, energy) : Number.POSITIVE_INFINITY;
 
   let movement: Vec2 = { x: 0, y: 0 };
   if (enemy && player.health <= RETREAT_HEALTH && enemyDistance <= RETREAT_DISTANCE_SQUARED) {
     movement = normalize({ x: player.x - enemy.x, y: player.y - enemy.y });
-  } else if (captureTarget && capturePoint && capturePoint.ownerTeamId !== player.teamId && capturePoint.state !== "owned") {
+  } else if (captureTarget && capturePoint && (capturePoint.ownerTeamId !== player.teamId || capturePoint.state === "contested")) {
     movement = normalize({ x: captureTarget.x - player.x, y: captureTarget.y - player.y });
   } else if (skillOrb) {
     movement = normalize({ x: skillOrb.x - player.x, y: skillOrb.y - player.y });
@@ -72,6 +73,10 @@ export function chooseBotDecision(
       firing: Boolean(enemy && enemyDistance <= FIRE_DISTANCE_SQUARED),
     },
   };
+}
+
+function sameTeam(left: WorldPlayer, right: WorldPlayer): boolean {
+  return left.teamId !== null && left.teamId === right.teamId;
 }
 
 function idleInput(player: WorldPlayer | undefined): PlayerInput {

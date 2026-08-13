@@ -738,6 +738,23 @@ button:disabled {
   background: rgb(13 17 21 / 82%);
 }
 
+.team-roster {
+  position: absolute;
+  top: max(172px, calc(env(safe-area-inset-top) + 166px));
+  right: max(18px, env(safe-area-inset-right));
+  width: 178px;
+  padding: 5px 8px;
+  border: 1px solid rgb(255 255 255 / 16%);
+  border-radius: 5px;
+  background: rgb(13 17 21 / 82%);
+  pointer-events: none;
+}
+
+.team-roster-row { min-height: 23px; display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; align-items: center; gap: 6px; font-size: 10px; }
+.team-roster-row i { width: 8px; height: 8px; border-radius: 50%; background: var(--team-color); box-shadow: 0 0 8px var(--team-color); }
+.team-roster-row b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.team-roster-row span { color: #9aa8ae; font-size: 9px; }
+
 .health-line,
 .score-line {
   display: flex;

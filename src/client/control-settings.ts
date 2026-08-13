@@ -15,6 +15,7 @@ export interface TouchControlLayout {
 export interface ControlSettings {
   keys: KeyBindings;
   touch: TouchControlLayout;
+  tacticalRadar: "on" | "off" | "team";
 }
 
 export interface KeyboardControlState {
@@ -53,6 +54,7 @@ export const DEFAULT_CONTROL_SETTINGS: Readonly<ControlSettings> = {
     exclusiveY: 0.53,
     scale: 1,
   },
+  tacticalRadar: "team",
 };
 
 export function normalizeControlSettings(input: unknown): ControlSettings {
@@ -83,6 +85,9 @@ export function normalizeControlSettings(input: unknown): ControlSettings {
       exclusiveY: clampNumber(candidateTouch.exclusiveY, DEFAULT_CONTROL_SETTINGS.touch.exclusiveY, 0.08, 0.92),
       scale: clampNumber(candidateTouch.scale, DEFAULT_CONTROL_SETTINGS.touch.scale, 0.75, 1.35),
     },
+    tacticalRadar: candidate.tacticalRadar === "on" || candidate.tacticalRadar === "off" || candidate.tacticalRadar === "team"
+      ? candidate.tacticalRadar
+      : DEFAULT_CONTROL_SETTINGS.tacticalRadar,
   };
 }
 

@@ -63,11 +63,24 @@ export class DiagnosticsReportStore {
     return serializeDiagnosticReports(this.list().filter((report) => !selected || selected.has(report.matchId)));
   }
 
+  serializeServerOnly(matchIds?: readonly string[]): string {
+    const selected = matchIds ? new Set(matchIds) : null;
+    return serializeServerDiagnosticReports(this.list().filter((report) => !selected || selected.has(report.matchId)));
+  }
+
   download(matchIds?: readonly string[]): void {
-    const blob = new Blob([this.serialize(matchIds)], { type: "application/json;charset=utf-8" });
+    this.downloadJson(this.serialize(matchIds), "energy-brawl-diagnostics");
+  }
+
+  downloadServerOnly(matchIds?: readonly string[]): void {
+    this.downloadJson(this.serializeServerOnly(matchIds), "energy-brawl-server-diagnostics");
+  }
+
+  private downloadJson(content: string, prefix: string): void {
+    const blob = new Blob([content], { type: "application/json;charset=utf-8" });
     const url = this.downloads.createObjectUrl(blob);
     try {
-      this.downloads.clickDownload(url, `energy-brawl-diagnostics-${Date.now()}.json`);
+      this.downloads.clickDownload(url, `${prefix}-${Date.now()}.json`);
     } finally {
       this.downloads.revokeObjectUrl(url);
     }
@@ -85,6 +98,25 @@ export function serializeDiagnosticReports(reports: readonly DiagnosticReport[],
     reports: reports.map(sanitizeReport).filter((report): report is DiagnosticReport => report !== null),
   };
   return JSON.stringify(envelope, null, 2);
+}
+
+export function serializeServerDiagnosticReports(reports: readonly DiagnosticReport[], exportedAt = Date.now()): string {
+  return JSON.stringify({
+    schemaVersion: DIAGNOSTIC_SCHEMA_VERSION,
+    exportedAt,
+    scope: "server",
+    reports: reports.map(sanitizeReport).filter((report): report is DiagnosticReport => report !== null).map((report) => ({
+      gameVersion: report.gameVersion,
+      matchId: report.matchId,
+      mapId: report.mapId,
+      matchMode: report.matchMode,
+      startedAt: report.startedAt,
+      finishedAt: report.finishedAt,
+      endReason: report.endReason,
+      server: report.server,
+      totalAlerts: report.totalAlerts,
+    })),
+  }, null, 2);
 }
 
 function sanitizeReport(value: DiagnosticReport): DiagnosticReport | null {

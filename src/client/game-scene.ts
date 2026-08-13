@@ -594,7 +594,7 @@ class ArenaScene extends Phaser.Scene {
       return;
     }
     const colors = { red: 0xff5a5f, blue: 0x4da3ff, gold: 0xffd166 } as const;
-    const ownerColor = point.ownerTeamId ? colors[point.ownerTeamId] : 0x8ca4b3;
+    const ownerColor = point.ownerTeamId ? colors[point.ownerTeamId] : point.contestingTeams[0] ? colors[point.contestingTeams[0]] : 0x8ca4b3;
     const progress = Math.max(0, Math.min(1, point.progress / Math.max(1, point.targetProgress)));
     graphics.clear().setVisible(true);
     graphics.lineStyle(12, 0x071019, 0.82).strokeCircle(point.x, point.y, point.radius);
@@ -708,7 +708,8 @@ class ArenaScene extends Phaser.Scene {
   private createPlayerView(player: PlayerSnapshot): PlayerView {
     const color = Phaser.Display.Color.HexStringToColor(player.color).color;
     const shadow = this.add.ellipse(5, 17, PLAYER_RADIUS * 2.8, PLAYER_RADIUS * 1.55, 0x000000, 0.42);
-    const ring = this.add.circle(0, 3, PLAYER_RADIUS + 12, color, 0.08).setStrokeStyle(4, color, 0.78);
+    const teamColor = player.teamId === "red" ? 0xff5a5f : player.teamId === "blue" ? 0x4da3ff : player.teamId === "gold" ? 0xffd166 : color;
+    const ring = this.add.circle(0, 3, PLAYER_RADIUS + 12, teamColor, 0.08).setStrokeStyle(4, teamColor, 0.78);
     const initialDirection = characterDirectionFromAngle(player.angle);
     const sprite = this.add.sprite(
       0,
@@ -1202,6 +1203,8 @@ class ArenaScene extends Phaser.Scene {
     const moving = state === "move";
     view.sprite.setScale((104 / Math.max(view.sprite.width, view.sprite.height)) * (moving ? 1.035 : 1));
     view.ring.setScale(moving ? 1.08 : 1).setAlpha(player.alive ? (state === "attack" ? 0.95 : 0.68) : 0.18);
+    const teamColor = player.teamId === "red" ? 0xff5a5f : player.teamId === "blue" ? 0x4da3ff : player.teamId === "gold" ? 0xffd166 : Phaser.Display.Color.HexStringToColor(player.color).color;
+    view.ring.setFillStyle(teamColor, 0.08).setStrokeStyle(4, teamColor, 0.78);
     if (state === "hit") view.sprite.setTint(0xffb6b8);
     else if (state === "attack") view.sprite.setTint(0xffedb0);
     else view.sprite.setTint(player.id === this.localPlayerId ? 0xffffff : 0xe8f2f7);

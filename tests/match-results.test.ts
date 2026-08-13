@@ -1,9 +1,17 @@
 import { describe, expect, it } from "vitest";
 
-import { calculateMvpScore, selectMatchMvp } from "../src/shared/match-results";
+import { calculateMvpScore, resolveWinnerTeamId, selectMatchMvp } from "../src/shared/match-results";
 import type { PlayerSnapshot } from "../src/shared/protocol";
 
 describe("match MVP", () => {
+  it("resolves the winning team from winnerIds instead of the top individual score", () => {
+    const players = [
+      player({ id: "red-top", teamId: "red", score: 99 }),
+      player({ id: "blue-a", teamId: "blue", score: 40 }),
+      player({ id: "blue-b", teamId: "blue", score: 35 }),
+    ];
+    expect(resolveWinnerTeamId(players, ["blue-a", "blue-b"])).toBe("blue");
+  });
   it("uses the published weighted authoritative statistics", () => {
     expect(calculateMvpScore(player({
       kills: 2, assists: 3, deaths: 1, score: 4,

@@ -104,6 +104,7 @@ export class HostApp {
       if (!button) return;
       const action = button.dataset.diagnosticsAction;
       if (action === "export") this.diagnosticReports.download();
+      else if (action === "export-server") this.diagnosticReports.downloadServerOnly();
       else if (action === "clear") {
         this.diagnosticReports.clear();
         this.renderDiagnostics(true);
@@ -227,7 +228,7 @@ export class HostApp {
       ? `<span>服务端步进 P95 <b>${snapshot.server.stepP95Ms.toFixed(1)}ms</b></span><span>最大 <b>${snapshot.server.stepMaxMs.toFixed(1)}ms</b></span><span>追帧上限 <b>${snapshot.server.catchUpLimitHits}</b></span><span>样本 <b>${snapshot.server.acceptedSamples}/${snapshot.server.rejectedSamples}</b></span>`
       : `<span>暂无服务端对局样本</span>`;
     this.find("[data-diagnostics-players]").innerHTML = renderDiagnosticsPlayers(snapshot);
-    this.find("[data-diagnostics-reports]").innerHTML = `<div><b>本机最近报告 ${reports.length}/10</b><span><button type="button" data-diagnostics-action="export" ${reports.length ? "" : "disabled"}>导出 JSON</button><button type="button" data-diagnostics-action="clear" ${reports.length ? "" : "disabled"}>清空</button></span></div>${reports.map((report) => `<p><code>${escapeHtml(report.matchId.slice(0, 8))}</code><span>${new Date(report.finishedAt).toLocaleString()} · ${report.mapId} · 告警 ${report.totalAlerts}</span><button type="button" data-diagnostics-action="delete" data-match-id="${escapeHtml(report.matchId)}">删除</button></p>`).join("")}`;
+    this.find("[data-diagnostics-reports]").innerHTML = `<div><b>本机最近报告 ${reports.length}/10</b><span><button type="button" data-diagnostics-action="export" ${reports.length ? "" : "disabled"}>导出完整 JSON</button><button type="button" data-diagnostics-action="export-server" ${reports.length ? "" : "disabled"}>仅服务器指标</button><button type="button" data-diagnostics-action="clear" ${reports.length ? "" : "disabled"}>清空</button></span></div><small>仅用于本机排障，完整导出包含匿名设备与网络指标。</small>${reports.map((report) => `<p><code>${escapeHtml(report.matchId.slice(0, 8))}</code><span>${new Date(report.finishedAt).toLocaleString()} · ${report.mapId} · 告警 ${report.totalAlerts}</span><button type="button" data-diagnostics-action="delete" data-match-id="${escapeHtml(report.matchId)}">删除</button></p>`).join("")}`;
   }
 
   private presentedPlayer(playerId: string): HostPlayer | undefined {

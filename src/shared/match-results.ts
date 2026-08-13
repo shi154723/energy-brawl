@@ -5,6 +5,33 @@ export interface MatchMvpResult {
   score: number | null;
 }
 
+export interface MvpContributionSummary {
+  kills: number;
+  assists: number;
+  damage: number;
+  healing: number;
+  damageTaken: number;
+  skillContribution: number;
+  deaths: number;
+}
+
+export function resolveWinnerTeamId(players: readonly PlayerSnapshot[], winnerIds: readonly string[]): string | null {
+  const ids = new Set(winnerIds);
+  return players.find((player) => ids.has(player.id))?.teamId ?? null;
+}
+
+export function summarizeMvpContribution(player: PlayerSnapshot): MvpContributionSummary {
+  return {
+    kills: player.kills,
+    assists: player.assists ?? 0,
+    damage: Math.round(player.damageDealt ?? 0),
+    healing: Math.round(player.healingDone ?? 0),
+    damageTaken: Math.round(player.damageTaken ?? 0),
+    skillContribution: Math.round(player.skillContribution ?? 0),
+    deaths: player.deaths ?? 0,
+  };
+}
+
 export function calculateMvpScore(player: PlayerSnapshot): number {
   return Math.round(
     player.kills * 250

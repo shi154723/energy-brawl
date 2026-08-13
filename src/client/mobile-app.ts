@@ -1,5 +1,6 @@
 import { CHARACTER_CATALOG, type CharacterId } from "../shared/character-catalog";
 import { LOBBY_RETURN_DELAY_MS, TARGET_SCORE } from "../shared/constants";
+import { resolveWinnerTeamId, selectMatchMvp, summarizeMvpContribution } from "../shared/match-results";
 import { SKILL_CATALOG, type SkillType } from "../shared/skill-catalog";
 import { getExclusiveSkill } from "../shared/exclusive-skill-catalog";
 import type { MapId } from "../shared/map-catalog";
@@ -78,6 +79,11 @@ export class MobileApp {
   private lastKillFeedRevision = "";
   private lastResultsRevision = "";
   private lastCapturePointRevision = "";
+  private lastTacticalCueRevision = "";
+  private diagnosticsIntervalId: number | null = null;
+  private animationFrameId: number | null = null;
+  private readonly lifecycle = new AbortController();
+  private destroyed = false;
 
   constructor(private readonly root: HTMLElement) {
     root.innerHTML = mobileTemplate();
@@ -101,8 +107,8 @@ export class MobileApp {
       this.syncDiagnosticsConnection();
       this.render();
     });
-    window.setInterval(() => void this.flushDiagnostics(), 1_000);
-    requestAnimationFrame(this.inputLoop);
+    this.diagnosticsIntervalId = window.setInterval(() => void this.flushDiagnostics(), 1_000);
+    this.animationFrameId = requestAnimationFrame(this.inputLoop);
   }
 
   private syncDiagnosticsConnection(): void {
@@ -124,10 +130,12 @@ export class MobileApp {
   }
 
   private async flushDiagnostics(): Promise<void> {
-    if (this.diagnosticsTickActive) return;
+    const matchId = this.network.diagnosticsMatchId;
+    if (this.diagnosticsTickActive || !matchId || document.hidden || this.destroyed) return;
     this.diagnosticsTickActive = true;
     try {
       this.diagnostics.setRtt(await this.network.measureDiagnosticsRtt());
+      if (this.network.diagnosticsMatchId !== matchId || document.hidden || this.destroyed) return;
       const sample = this.diagnostics.flush(Date.now());
       if (sample) this.network.sendDiagnosticsSample(sample);
     } finally {
@@ -281,6 +289,12 @@ export class MobileApp {
       this.applyTouchControlLayout();
       this.find("#touch-scale-value").textContent = `${Math.round(this.controlSettings.touch.scale * 100)}%`;
     });
+    this.find<HTMLSelectElement>("#tactical-radar-setting").addEventListener("change", (event) => {
+      this.controlSettings = normalizeControlSettings({ ...this.controlSettings, tacticalRadar: (event.target as HTMLSelectElement).value });
+      this.persistControlSettings();
+      this.lastTacticalCueRevision = "";
+      if (this.network.game) this.renderTacticalHud(this.network.game);
+    });
     this.find("#key-binding-list").addEventListener("click", (event) => {
       const button = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-bind-action]");
       if (!button) return;
@@ -336,15 +350,15 @@ export class MobileApp {
       this.pressedKeys.add(event.code);
       if (!event.repeat && event.code === this.controlSettings.keys.skill) this.useSkill();
       if (!event.repeat && event.code === this.controlSettings.keys.exclusiveSkill) this.beginExclusiveSkillFromKeyboard();
-    });
+    }, { signal: this.lifecycle.signal });
     window.addEventListener("keyup", (event) => {
       this.pressedKeys.delete(event.code);
       if (event.code === this.controlSettings.keys.exclusiveSkill) this.releaseExclusiveSkillPreview(-1);
-    });
+    }, { signal: this.lifecycle.signal });
     window.addEventListener("blur", () => {
       this.pressedKeys.clear();
       this.cancelExclusiveSkillPreview(-1);
-    });
+    }, { signal: this.lifecycle.signal });
   }
 
   private openControlSettings(): void {
@@ -373,6 +387,7 @@ export class MobileApp {
     const scale = this.find<HTMLInputElement>("#touch-scale");
     scale.value = String(this.controlSettings.touch.scale);
     this.find("#touch-scale-value").textContent = `${Math.round(this.controlSettings.touch.scale * 100)}%`;
+    this.find<HTMLSelectElement>("#tactical-radar-setting").value = this.controlSettings.tacticalRadar;
     this.find("#desktop-exclusive-key").textContent = formatKeyCode(this.controlSettings.keys.exclusiveSkill);
     this.find("#desktop-skill-key").textContent = formatKeyCode(this.controlSettings.keys.skill);
     const editLayout = this.find<HTMLButtonElement>("#controls-edit-layout");
@@ -663,6 +678,12 @@ export class MobileApp {
     this.find("#own-score").textContent = `${ownTeamScore?.score ?? own?.score ?? 0}`;
     this.find<HTMLElement>("#health-fill").style.width = `${own ? (own.health / own.maxHealth) * 100 : 0}%`;
     this.find("#health-value").textContent = own?.alive ? `${Math.ceil(own.health)}` : "0";
+    const teamRoster = this.find("#team-roster");
+    const teammates = own?.teamId
+      ? snapshot.players.filter((player) => player.id !== own.id && player.teamId === own.teamId)
+      : [];
+    teamRoster.classList.toggle("is-hidden", teammates.length === 0);
+    teamRoster.innerHTML = teammates.map((player) => `<div class="team-roster-row"><i style="--team-color:${teamColor(player.teamId)}"></i><b>${escapeHtml(player.nickname)}</b><span>${player.alive ? `${Math.ceil(player.health)}/${Math.ceil(player.maxHealth)}` : "复活中"}</span></div>`).join("");
     this.find("#target-score").textContent = `${ownTeamScore?.targetScore ?? TARGET_SCORE}`;
     this.find("#team-score").textContent = snapshot.matchMode === "solo"
       ? "个人战"
@@ -777,16 +798,17 @@ export class MobileApp {
     overlay.classList.toggle("is-hidden", !finished);
     if (!finished) return;
     const ranking = [...snapshot.players].sort((a, b) => b.score - a.score || b.kills - a.kills);
-    const winner = ranking[0];
     const resultsRevision = `${gameLeaderboardRevision(snapshot, this.network.playerId)}|${snapshot.finishedAt ?? snapshot.serverTime}|${snapshot.winnerIds.join(",")}`;
     if (resultsRevision !== this.lastResultsRevision) {
       this.lastResultsRevision = resultsRevision;
       const ownWon = snapshot.winnerIds.includes(this.network.playerId ?? "");
-      const winningTeam = snapshot.matchMode !== "solo" ? winner?.teamId : null;
+      const winner = ranking[0];
+      const winningTeam = snapshot.matchMode !== "solo" ? resolveWinnerTeamId(snapshot.players, snapshot.winnerIds) : null;
       this.find("#result-title").textContent = ownWon ? "你赢了" : winningTeam ? `${winningTeam === "red" ? "红队" : winningTeam === "blue" ? "蓝队" : "金队"}获胜` : `${winner?.nickname ?? "本局"} 获胜`;
       const mvp = snapshot.players.find((player) => player.id === snapshot.matchMvpId);
-      this.find("#result-mvp").innerHTML = mvp
-        ? `<span>MVP</span><i style="--player-color:${mvp.color}"></i><b>${escapeHtml(mvp.nickname)}</b><strong>${snapshot.matchMvpScore ?? 0}</strong><small>综合贡献</small>`
+      const contribution = mvp ? summarizeMvpContribution(mvp) : null;
+      this.find("#result-mvp").innerHTML = mvp && contribution
+        ? `<span>MVP</span><i style="--player-color:${mvp.color}"></i><b>${escapeHtml(mvp.nickname)}</b><strong>${snapshot.matchMvpScore ?? 0}</strong><small>综合：击杀 ${contribution.kills} · 助攻 ${contribution.assists} · 伤害 ${contribution.damage} · 治疗 ${contribution.healing} · 承伤 ${contribution.damageTaken} · 技能 ${contribution.skillContribution} · 死亡 ${contribution.deaths}</small><small>MVP 参考击杀、助攻、伤害、治疗、承伤、技能与死亡</small>`
         : `<span>MVP</span><b>无</b>`;
       this.find("#result-list").innerHTML = `<div class="result-table-head"><span>#</span><span>玩家</span><span>K/D/A</span><span>伤害</span><span>治疗</span><span>承伤</span><span>技能</span><span>积分</span></div>` + ranking
         .map(
@@ -803,6 +825,16 @@ export class MobileApp {
 
   private renderTacticalHud(snapshot: GameSnapshot): void {
     const canvas = this.find<HTMLCanvasElement>("#tactical-radar");
+    const cuesElement = this.find("#tactical-cues");
+    const isTeamMode = snapshot.matchMode !== "solo";
+    const radarVisible = this.controlSettings.tacticalRadar === "on"
+      || (this.controlSettings.tacticalRadar === "team" && isTeamMode);
+    canvas.classList.toggle("is-hidden", !radarVisible);
+    cuesElement.classList.toggle("is-hidden", !radarVisible);
+    if (!radarVisible) {
+      this.lastTacticalCueRevision = "";
+      return;
+    }
     const size = Math.max(1, Math.round(canvas.clientWidth || 148));
     const dpr = Math.max(1, window.devicePixelRatio || 1);
     const physicalSize = Math.round(size * dpr);
@@ -823,7 +855,10 @@ export class MobileApp {
       width: arena.clientWidth || window.innerWidth,
       height: arena.clientHeight || window.innerHeight,
     }, { attackerId: own?.lastDamageSourceId ?? null, damagedAt: own?.lastDamagedAt ?? null }) : [];
-    this.find("#tactical-cues").innerHTML = cues.map((cue) => `<div class="tactical-cue is-${cue.kind}" style="--cue-x:${cue.x}px;--cue-y:${cue.y}px;--cue-angle:${cue.angle}rad;--cue-color:${cue.color}"><i>➤</i><span>${cue.kind === "danger" ? "受击" : cue.kind === "objective" ? "据点" : "队友"} ${cue.distance}</span></div>`).join("");
+    const cueRevision = cues.map((cue) => `${cue.kind}:${cue.x.toFixed(0)}:${cue.y.toFixed(0)}:${cue.angle.toFixed(2)}:${cue.distance}:${cue.color}`).join("|");
+    if (cueRevision === this.lastTacticalCueRevision) return;
+    this.lastTacticalCueRevision = cueRevision;
+    cuesElement.innerHTML = cues.map((cue) => `<div class="tactical-cue is-${cue.kind}" style="--cue-x:${cue.x}px;--cue-y:${cue.y}px;--cue-angle:${cue.angle}rad;--cue-color:${cue.color}"><i>➤</i><span>${cue.kind === "danger" ? "受击" : cue.kind === "objective" ? "据点" : "队友"} ${cue.distance}</span></div>`).join("");
   }
 
   private ensureRenderer(mapId: MapId): void {
@@ -848,6 +883,7 @@ export class MobileApp {
   }
 
   private readonly inputLoop = (time: number): void => {
+    if (this.destroyed) return;
     const ownSeat = this.network.room?.players.find((player) => player.id === this.network.playerId);
     const ownPlayer = this.network.game?.players.find((player) => player.id === this.network.playerId);
     const activePhase = this.network.game?.phase === "playing" || this.network.game?.phase === "overtime";
@@ -895,8 +931,23 @@ export class MobileApp {
       this.renderer?.setLocalAim({ x: 0, y: 0 });
     }
     this.acceptingInput = acceptingInput;
-    requestAnimationFrame(this.inputLoop);
+    this.animationFrameId = requestAnimationFrame(this.inputLoop);
   };
+
+  destroy(): void {
+    if (this.destroyed) return;
+    this.destroyed = true;
+    if (this.diagnosticsIntervalId !== null) window.clearInterval(this.diagnosticsIntervalId);
+    if (this.animationFrameId !== null) cancelAnimationFrame(this.animationFrameId);
+    window.clearTimeout(this.toastTimer);
+    this.lifecycle.abort();
+    this.resetControls();
+    this.viewport.stop();
+    this.renderer?.destroy();
+    this.renderer = null;
+    this.network.dispose();
+    this.root.replaceChildren();
+  }
 
   private readonly resetControls = (): void => {
     this.touchRouter.resetAll();
@@ -1068,6 +1119,7 @@ function mobileTemplate(): string {
             <div class="health-line"><span>HP</span><div class="health-track"><i id="health-fill"></i></div><strong id="health-value">100</strong></div>
             <div class="score-line"><span>积分</span><strong id="own-score">0</strong><small>/ <span id="target-score">15</span></small></div>
           </div>
+          <div id="team-roster" class="team-roster is-hidden" aria-label="队友状态"></div>
           <div id="match-clock" class="match-clock">5:00</div>
           <div id="team-score" class="team-score">个人战</div>
           <div id="capture-status" class="capture-status" aria-live="polite"></div>
@@ -1094,7 +1146,7 @@ function mobileTemplate(): string {
         <div class="controls-dialog-heading"><div><span class="eyebrow">PLAYER CONTROLS</span><h2>自定义键位</h2></div><button id="controls-close" type="button" aria-label="关闭">×</button></div>
         <div class="controls-dialog-grid">
           <section><h3>电脑按键</h3><p>鼠标移动控制瞄准，按住左键持续射击；长按专属技能键并移动鼠标，松键后朝瞄准位置释放。点击按键后按下新键即可重映射，冲突键位会自动交换。</p><div id="key-binding-list" class="key-binding-list"></div><button id="controls-reset-keys" class="secondary-control-button" type="button">恢复默认按键</button></section>
-          <section><h3>手机触控布局</h3><p>移动和攻击摇杆保持浮动；两个技能按钮可以自由拖动。</p><label class="touch-scale-label"><span>按钮大小 <b id="touch-scale-value">100%</b></span><input id="touch-scale" type="range" min="0.75" max="1.35" step="0.05" value="1" /></label><button id="controls-edit-layout" class="primary-button" type="button">进入布局编辑</button></section>
+          <section><h3>手机触控布局</h3><p>移动和攻击摇杆保持浮动；两个技能按钮可以自由拖动。</p><label class="touch-scale-label"><span>按钮大小 <b id="touch-scale-value">100%</b></span><input id="touch-scale" type="range" min="0.75" max="1.35" step="0.05" value="1" /></label><label class="touch-scale-label"><span>战术雷达</span><select id="tactical-radar-setting"><option value="on">始终显示</option><option value="off">关闭</option><option value="team">仅团队模式</option></select></label><button id="controls-edit-layout" class="primary-button" type="button">进入布局编辑</button></section>
         </div>
       </dialog>
       <div id="toast" class="toast" role="status"></div>
@@ -1108,6 +1160,10 @@ function formatTime(milliseconds: number): string {
 
 function escapeHtml(value: string): string {
   return value.replace(/[&<>'"]/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;", '"': "&quot;" })[character] ?? character);
+}
+
+function teamColor(teamId: PlayerSnapshot["teamId"]): string {
+  return teamId === "red" ? "#ff5a5f" : teamId === "blue" ? "#4da3ff" : teamId === "gold" ? "#ffd166" : "#8ca4b3";
 }
 
 function drawRadar(context: CanvasRenderingContext2D, frame: ReturnType<typeof buildRadarFrame>): void {
