@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { PLAYER_SPEED } from "../src/shared/constants";
+import { PLAYER_RADIUS, PLAYER_SPEED } from "../src/shared/constants";
 import type { PlayerSnapshot } from "../src/shared/protocol";
 import { consumePositionCorrection, InputReconciler } from "../src/client/input-reconciliation";
 
@@ -37,6 +37,18 @@ describe("input reconciler", () => {
     expect(reconciler.hardCorrectionCount).toBe(1);
   });
 
+  it("reports every reconciliation distance through the observer", () => {
+    const observed: Array<{ distance: number; hard: boolean }> = [];
+    const reconciler = new InputReconciler(
+      "reactor-core",
+      (distance, hard) => observed.push({ distance, hard }),
+    );
+    reconciler.reconcile(player({ x: 300, y: 300 }));
+    reconciler.reconcile(player({ x: 450, y: 300 }));
+
+    expect(observed.at(-1)).toEqual({ distance: 150, hard: true });
+  });
+
   it("consumes small visible corrections at no more than thirty units per second", () => {
     const result = consumePositionCorrection(
       { x: 300, y: 300 },
@@ -64,6 +76,16 @@ describe("input reconciler", () => {
     for (let seq = 1; seq <= 241; seq += 1) reconciler.add(input(seq, 1, 0), 33);
 
     expect(reconciler.pendingCount).toBe(0);
+  });
+
+  it("replays pending input against the active map walls", () => {
+    const reconciler = new InputReconciler("crystal-ruins");
+    reconciler.add(input(1, 1, 0), 300);
+
+    const result = reconciler.reconcile(player({ x: 1_200, y: 328, lastProcessedInput: 0 }));
+
+    expect(result.position.x).toBeLessThanOrEqual(1_250 - PLAYER_RADIUS);
+    expect(result.position.y).toBeCloseTo(328);
   });
 });
 

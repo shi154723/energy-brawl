@@ -1,4 +1,5 @@
 import type { PlayerInput, PlayerSnapshot, Vec2 } from "../shared/protocol";
+import type { MapId } from "../shared/map-catalog";
 import { predictLocalPosition } from "./prediction";
 
 export interface TimedInput {
@@ -31,6 +32,11 @@ export class InputReconciler {
   private readonly pending: TimedInput[] = [];
   private predictedPosition: Vec2 | null = null;
   hardCorrectionCount = 0;
+
+  constructor(
+    private readonly mapId: MapId = "reactor-core",
+    private readonly observeCorrection: (distance: number, hard: boolean) => void = () => {},
+  ) {}
 
   get pendingCount(): number {
     return this.pending.length;
@@ -70,13 +76,16 @@ export class InputReconciler {
           { x: entry.input.moveX, y: entry.input.moveY },
           entry.deltaMs,
           authoritative.moveSpeed,
+          this.mapId,
         );
       }
     }
 
     const previous = currentPosition ?? this.predictedPosition ?? authoritative;
     const correctionDistance = Math.hypot(position.x - previous.x, position.y - previous.y);
-    if (correctionDistance > HARD_CORRECTION_DISTANCE) this.hardCorrectionCount += 1;
+    const hard = correctionDistance > HARD_CORRECTION_DISTANCE;
+    if (hard) this.hardCorrectionCount += 1;
+    this.observeCorrection(correctionDistance, hard);
     this.predictedPosition = position;
     return { position, correctionDistance };
   }
